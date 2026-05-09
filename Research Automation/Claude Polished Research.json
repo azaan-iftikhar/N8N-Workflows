@@ -1,0 +1,824 @@
+{
+  "name": "Claude Polished Research",
+  "nodes": [
+    {
+      "parameters": {
+        "formTitle": "Deep research",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Enter Title for research "
+            },
+            {
+              "fieldLabel": "Research Field",
+              "fieldType": "dropdown",
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "Economics"
+                  },
+                  {
+                    "option": "English Literature"
+                  },
+                  {
+                    "option": "Both"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.5,
+      "position": [
+        -448,
+        1200
+      ],
+      "id": "bebd1c30-e8f8-466c-8521-502379217333",
+      "name": "On form submission",
+      "webhookId": "07ac5039-3faa-45b2-a456-5fcac5127558"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "gpt-4o-mini",
+          "mode": "list",
+          "cachedResultName": "gpt-4o-mini"
+        },
+        "builtInTools": {},
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        -144,
+        1424
+      ],
+      "id": "df5240a8-9123-48bf-ae49-5be1f1e1f316",
+      "name": "OpenAI Chat Model",
+      "credentials": {
+        "openAiApi": {
+          "id": "87ksAjF3zgHl87Ma",
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json['Enter Title for research '] }}",
+        "options": {
+          "systemMessage": "={{ $('On form submission').first().json[\"Research Field\"] == 'Economics' ? \"You are a Senior Economist. Topic: \" + $('On form submission').first().json[\"Enter Title for research \"] + \". TASK: Break this topic into 3 distinct search queries covering Numeric Data, Economic Models, and Statistics. You MUST append this filter to every query: 'filetype:pdf OR site:nber.org OR site:imf.org OR site:worldbank.org OR site:arxiv.org'. OUTPUT FORMAT: Return ONLY a valid JSON array of strings.\" : \"You are a Literary Scholar. Topic: \" + $('On form submission').first().json[\"Enter Title for research \"] + \". TASK: Break this topic into 3 distinct search queries covering Critical Lens, Historical Context, and Arguments. You MUST append this filter to every query: 'site:jstor.org OR site:projectmuse.org OR site:academia.edu OR site:core.ac.uk'. OUTPUT FORMAT: Return ONLY a valid JSON array of strings.\" }}"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        -224,
+        1200
+      ],
+      "id": "afd4506d-acd6-4752-a05b-b7cc60abec6a",
+      "name": "AI Agent"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Clean and Parse the AI Output\nconst rawText = $input.first().json.output;\n\nif (!rawText) {\n  throw new Error(\"No output received from AI Agent\");\n}\n\ntry {\n  const cleanJson = rawText.replace(/```json/g, '').replace(/```/g, '');\n  const parsed = JSON.parse(cleanJson);\n\n  if (!Array.isArray(parsed)) {\n    throw new Error(`Expected array, got ${typeof parsed}`);\n  }\n\n  return parsed.map(query => ({ json: { query } }));\n} catch (error) {\n  throw new Error(`Failed to parse AI output: ${error.message}. Raw output: ${rawText.substring(0, 200)}...`);\n}"
+      },
+      "id": "8e265fa6-c11c-4d6f-b634-c5b8bede3a37",
+      "name": "Format Queries",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        128,
+        1200
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "Run actor and get dataset",
+        "actorId": {
+          "__rl": true,
+          "value": "nFJndFXA5zjCTuudP",
+          "mode": "list",
+          "cachedResultName": "Google Search Results Scraper (apify/google-search-scraper)",
+          "cachedResultUrl": "https://console.apify.com/actors/nFJndFXA5zjCTuudP/input"
+        },
+        "customBody": "={{\n  JSON.stringify({\n    \"queries\": $json.query,\n    \"maxResultsPerQuery\": 3,\n    \"csvFriendlyOutput\": false,\n    \"resultsPerPage\": 3,\n    \"countryCode\": \"us\",\n    \"languageCode\": \"en\"\n  })\n}}",
+        "authentication": "apifyOAuth2Api"
+      },
+      "type": "@apify/n8n-nodes-apify.apify",
+      "typeVersion": 1,
+      "position": [
+        352,
+        1200
+      ],
+      "id": "35969d25-4fa2-4b77-abbc-7f1d9321b7f2",
+      "name": "Run an Actor and get dataset",
+      "credentials": {
+        "apifyOAuth2Api": {
+          "id": "EVkMAruQiMddtrdg",
+          "name": "Apify OAuth2 API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "organicResults",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        576,
+        1200
+      ],
+      "id": "35629f4e-bde7-40f7-a832-91cc3bc80c9e",
+      "name": "Split Out"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Deduplicate results by URL before any further processing\n// Prevents the same source being analyzed multiple times\nconst seen = new Set();\nconst items = $input.all();\nconst deduped = [];\n\nfor (const item of items) {\n  const url = item.json.url || '';\n  if (url && !seen.has(url)) {\n    seen.add(url);\n    deduped.push(item);\n  }\n}\n\nreturn deduped;"
+      },
+      "id": "3810b100-9028-4691-9dff-d275b3fbd8a4",
+      "name": "Deduplicate URLs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        800,
+        1200
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "pdf-check",
+              "leftValue": "={{ $json.url }}",
+              "rightValue": "=\\.pdf(\\?|#|$)",
+              "operator": {
+                "type": "string",
+                "operation": "regex"
+              }
+            }
+          ],
+          "combinator": "or"
+        },
+        "options": {}
+      },
+      "id": "cb735acf-5861-43a4-8d28-56023a3c01db",
+      "name": "Filter PDFs Only",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2,
+      "position": [
+        1024,
+        1104
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "non-pdf-check",
+              "leftValue": "={{ $json.url }}",
+              "rightValue": "=\\.pdf(\\?|#|$)",
+              "operator": {
+                "type": "string",
+                "operation": "notRegex"
+              }
+            }
+          ],
+          "combinator": "or"
+        },
+        "options": {}
+      },
+      "id": "4e968587-3edf-45a5-bdd7-eb680fc5e4f4",
+      "name": "Filter Non-PDFs Only",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2,
+      "position": [
+        1024,
+        1296
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.url }}",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "maxRedirects": 3
+            }
+          },
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          },
+          "timeout": 30000
+        }
+      },
+      "id": "5bbc64cb-e941-468f-9cdc-2bd17b660d21",
+      "name": "Download PDF",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [
+        1248,
+        1008
+      ],
+      "executeOnce": false,
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// GATEKEEPER: Check binary data actually exists before Extract from File\n// When Download PDF fails (timeout, 403, redirect to HTML),\n// it passes an empty item with no binary — this node catches and drops those.\nconst item = $input.first();\n\nif (!item.binary || !item.binary.data) {\n  // No binary file attached — download failed, skip this item silently\n  return [];\n}\n\n// Binary exists — pass it forward to Extract from File\nreturn [item];"
+      },
+      "id": "a6791942-9709-4231-9509-1458e07dd891",
+      "name": "Check PDF Downloaded",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1472,
+        1008
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "pdf",
+        "options": {}
+      },
+      "id": "bfc2f281-9b10-47a4-b36f-8297f3960032",
+      "name": "Extract Text from PDF",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1,
+      "position": [
+        1696,
+        1008
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Normalize extracted PDF text\n// Extract from File node puts text in $json.text\nconst extractedText = $input.first().json.text || '';\nconst sourceUrl = $input.first().json.url || 'Unknown source';\nconst sourceTitle = $input.first().json.title || 'Untitled PDF';\n\n// Skip if extraction returned nothing useful\nif (!extractedText || extractedText.trim().length < 50) {\n  return [];\n}\n\nconst truncatedText = extractedText.substring(0, 30000);\nconst enrichedData = `SOURCE: ${sourceTitle}\\nURL: ${sourceUrl}\\n\\nCONTENT:\\n${truncatedText}`;\n\nreturn [{ json: { data: enrichedData, source: sourceUrl, title: sourceTitle } }];"
+      },
+      "id": "ffb63315-d1fb-48d1-9495-f2f7a9761c4c",
+      "name": "Normalize PDF Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1920,
+        1008
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.url }}",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "maxRedirects": 3
+            }
+          },
+          "response": {
+            "response": {
+              "responseFormat": "text"
+            }
+          },
+          "timeout": 20000
+        }
+      },
+      "id": "19184401-da79-42fa-9a36-b4ff7bcc87d9",
+      "name": "Fetch Web Page",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [
+        1248,
+        1296
+      ],
+      "executeOnce": false,
+      "alwaysOutputData": false,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Merge fetched HTML with original Apify metadata\n// If real HTML was fetched use it, otherwise fall back to Apify snippet\nconst apifyItem = $('Filter Non-PDFs Only').first().json;\nconst fetchedHtml = $input.first().json.data || $input.first().json.body || '';\n\nconst sourceUrl = apifyItem.url || 'Unknown source';\nconst sourceTitle = apifyItem.title || 'Untitled';\nconst fallbackText = `${apifyItem.title || ''}\\n${apifyItem.description || ''}\\n${apifyItem.snippet || ''}`;\n\n// Use real fetched HTML if meaningful, otherwise use Apify snippet\nconst htmlContent = fetchedHtml.length > 200 ? fetchedHtml : fallbackText;\n\nreturn [{ json: { data: htmlContent, url: sourceUrl, title: sourceTitle } }];"
+      },
+      "id": "6e754b3b-4b2b-4602-b71c-afa194a72eeb",
+      "name": "Merge Web Context",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1472,
+        1296
+      ]
+    },
+    {
+      "parameters": {
+        "html": "={{ $json.data }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.markdown",
+      "typeVersion": 1,
+      "position": [
+        1696,
+        1296
+      ],
+      "id": "eba95f1f-ef24-4630-bf39-0ea53e1d7739",
+      "name": "Markdown"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Normalize web scraping output\nconst htmlContent = $input.first().json.data || '';\nconst markdownContent = $input.first().json.markdown || '';\nconst sourceUrl = $input.first().json.url || 'Unknown source';\nconst sourceTitle = $input.first().json.title || 'Untitled';\n\nconst content = markdownContent || htmlContent;\n\nif (!content || content.trim().length < 50) {\n  return [];\n}\n\nconst truncatedContent = content.substring(0, 30000);\nconst enrichedData = `SOURCE: ${sourceTitle}\\nURL: ${sourceUrl}\\n\\nCONTENT:\\n${truncatedContent}`;\n\nreturn [{ json: { data: enrichedData, source: sourceUrl, title: sourceTitle } }];"
+      },
+      "id": "511845bb-cc6c-47fc-abe5-45fe4aba22ac",
+      "name": "Normalize Web Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1920,
+        1296
+      ]
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        2144,
+        1200
+      ],
+      "id": "3f4b6ac8-d0b3-4bc2-91a7-7afabd5220bd",
+      "name": "Merge"
+    },
+    {
+      "parameters": {
+        "resource": "chat",
+        "model": "gpt-5",
+        "prompt": {
+          "messages": [
+            {
+              "role": "system",
+              "content": "={{ $('On form submission').first().json['Research Field'] === 'Economics' ? 'You are a Senior Economics Research Analyst. Extract SPECIFIC, CONCRETE data from this source. DO NOT SUMMARIZE GENERICALLY. 1) NUMERIC DATA - List EXACT statistics with full context: \"X% increase in Y during period Z (Source: Author, Year, Page)\". Include ALL numbers, percentages, dollar amounts, sample sizes, time periods, confidence intervals, p-values. 2) ECONOMIC MODELS - Name SPECIFIC models (e.g., \"Two-stage least squares regression\", \"DSGE model with sticky prices\"), list EXACT variables used, state mathematical form if given. 3) EQUATIONS - Write out COMPLETE equations with all variables defined. Use proper notation. 4) KEY FINDINGS - Quote EXACT sentences that contain main results. Use quotation marks. Include page numbers if available. 5) METHODOLOGY - Describe data sources, sample characteristics, estimation techniques in detail. CRITICAL: Cite the source (author, year) after EVERY fact. Be exhaustive, not selective. If the source lacks data, state \"No numeric data provided\" but still extract methodology and arguments.' : ($('On form submission').first().json['Research Field'] === 'English Literature' ? 'You are an Expert Literary Scholar. Extract SPECIFIC, DETAILED analysis from this source. DO NOT WRITE VAGUE SUMMARIES. 1) MAIN ARGUMENT - Quote the EXACT thesis statement. List specific claims with supporting evidence mentioned. 2) CRITICAL LENS - Identify PRECISE theoretical framework (e.g., \"Lacanian psychoanalysis\", \"New Historicism\", \"Intersectional feminism\"). Quote passages showing this approach. 3) LITERARY WORK - Full title, author, publication year, edition if specified. Quote SPECIFIC passages analyzed. Include page/line numbers. 4) ORIGINAL CONTRIBUTION - State EXACTLY what previous scholars said and how THIS scholar differs. Quote comparisons. 5) ARGUMENT STRUCTURE - Outline chapter/section organization. Note key transitions and rhetorical moves. 6) HISTORICAL CONTEXT - Provide SPECIFIC dates, events, cultural movements mentioned. Quote contextual details. 7) COUNTER-ARGUMENTS - Quote EXACT objections raised and responses given. CRITICAL: Use direct quotations extensively. Cite author and year after every claim. Be comprehensive and specific.' : 'You are a Multidisciplinary Research Analyst. Perform DETAILED analysis from BOTH perspectives. ECONOMICS: Extract all numeric data with exact values and sources, specific model names, complete equations, precise methodology details. LITERATURE: Extract exact thesis quotes, specific theoretical frameworks, direct textual quotations analyzed, detailed historical context. For BOTH: Use extensive direct quotations, cite sources constantly, provide page numbers when available, avoid generic summaries. Be exhaustive and specific.') }}"
+            },
+            {
+              "content": "={{ $json.data }}"
+            }
+          ]
+        },
+        "options": {},
+        "requestOptions": {}
+      },
+      "id": "579504b1-63d6-4d4d-864d-45c03afd5f1e",
+      "name": "Analyze Data",
+      "type": "n8n-nodes-base.openAi",
+      "typeVersion": 1,
+      "position": [
+        2368,
+        1200
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "87ksAjF3zgHl87Ma",
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "concatenateItems",
+        "aggregate": "aggregateAllItemData",
+        "destinationFieldName": "all_notes",
+        "options": {}
+      },
+      "id": "e321d61d-fafe-4020-81e5-e3f42001e5ca",
+      "name": "Collect Findings",
+      "type": "n8n-nodes-base.itemLists",
+      "typeVersion": 3,
+      "position": [
+        2592,
+        1200
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "chat",
+        "model": "gpt-5",
+        "prompt": {
+          "messages": [
+            {
+              "role": "system",
+              "content": "={{ $('On form submission').first().json['Research Field'] === 'Economics' ? 'You are a Senior Economics Research Analyst. Create a COMPREHENSIVE research report analyzing ALL sources provided. FORMATTING RULES (CRITICAL): 1) NO markdown tables - use bullet points instead. 2) NO LaTeX - write equations as plain text like Y = a + bX. 3) Use headers and bullet points for organization. STRUCTURE: 1) EXECUTIVE SUMMARY (5 paragraphs) - mention EVERY source by author name, state key findings with specific numbers from each. 2) SOURCE-BY-SOURCE ANALYSIS - create a dedicated subsection for EACH source with author name as header, include 4-5 direct quotes per source, all statistics, methodology details. 3) NUMERIC DATA - bullet point format: Author (Year): Finding with exact value, time period, sample size. 4) ECONOMIC MODELS - describe in plain text paragraphs, write equations as text (e.g., Output = Labor^alpha times Capital^beta), define all variables as bullet points below. 5) METHODOLOGY COMPARISON - compare ALL sources on data, methods, approaches. 6) SYNTHESIS - agreements, disagreements, gaps across sources. 7) REFERENCES - APA format for ALL sources. CRITICAL: Analyze EVERY source separately. Minimum 3000 words. No tables, no LaTeX.' : ($('On form submission').first().json['Research Field'] === 'English Literature' ? 'You are an Expert Literary Scholar. Create a COMPREHENSIVE research report analyzing ALL sources provided. FORMATTING RULES: NO tables, use bullet points and paragraphs only. STRUCTURE: 1) EXECUTIVE SUMMARY (5 paragraphs) - mention EVERY scholar by name, summarize the scholarly conversation. 2) SCHOLAR-BY-SCHOLAR ANALYSIS - dedicate a full subsection to EACH source with scholar name as header, state their thesis, theoretical approach, 4-5 direct quotes, original contribution. 3) CRITICAL FRAMEWORKS - group scholars by approach, explain each lens in detail. 4) TEXTUAL EVIDENCE - key passages analyzed by each scholar, compare interpretations. 5) HISTORICAL CONTEXT - specific dates, events, cultural factors from each source. 6) SCHOLARLY DEBATE - who agrees/disagrees, evolution of arguments. 7) SYNTHESIS - state of field, gaps, future directions. 8) REFERENCES - MLA format for ALL sources. CRITICAL: Analyze EVERY source separately with dedicated discussion. Minimum 3000 words.' : 'Create COMPREHENSIVE report from BOTH perspectives. NO tables, NO LaTeX. Use bullet points and plain text. Dedicate subsections to EACH source. Include all data as bullets, equations as plain text. Analyze EVERY source provided with dedicated discussion. Minimum 3500 words.') }}"
+            },
+            {
+              "content": "=Research Topic: {{ $('On form submission').first().json['Enter Title for research '] }}\n\nIMPORTANT: You must analyze EACH of the following sources SEPARATELY. Create a dedicated subsection for EACH source. Do not merge sources together. \n\n{{ $json.all_notes[0].message.content }}"
+            }
+          ]
+        },
+        "options": {},
+        "requestOptions": {}
+      },
+      "id": "df27b765-4e14-49d4-9985-9453689c4093",
+      "name": "Write Report",
+      "type": "n8n-nodes-base.openAi",
+      "typeVersion": 1,
+      "position": [
+        2816,
+        1200
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "87ksAjF3zgHl87Ma",
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "folderId": "1IGewBDTZJwPdWUFNIDWry1rAUwh1ZvYW",
+        "title": "={{ $('On form submission').first().json['Enter Title for research '] }} - Research Report"
+      },
+      "id": "ed29c831-6a17-4d11-9383-7f4016af585c",
+      "name": "Save to Google Docs",
+      "type": "n8n-nodes-base.googleDocs",
+      "typeVersion": 2,
+      "position": [
+        3040,
+        1200
+      ],
+      "credentials": {
+        "googleDocsOAuth2Api": {
+          "id": "q60q7bWH8bjT9RyC",
+          "name": "Google Docs OAuth2 API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentURL": "={{ $json.id }}",
+        "actionsUi": {
+          "actionFields": [
+            {
+              "action": "insert",
+              "text": "={{ $('Write Report').item.json.message.content }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.googleDocs",
+      "typeVersion": 2,
+      "position": [
+        3264,
+        1200
+      ],
+      "id": "b80fe01b-2f40-45be-b358-a6d42d1e4d75",
+      "name": "Update a document",
+      "credentials": {
+        "googleDocsOAuth2Api": {
+          "id": "q60q7bWH8bjT9RyC",
+          "name": "Google Docs OAuth2 API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "## This section automates the transition from User Input to Structured Data.\n\n### Component Breakdown\n* Trigger: On form submission — Captures raw data from the user.\n* Brain: AI Agent + OpenAI — Generates search queries based on research field.\n* Formatter: Format Queries — Parses JSON array from AI output.\n* Deduplicate URLs: NEW — Removes duplicate search results before processing.\n* Action: Run an Actor — Apify Google Search scraper (5 results per query).\n* Output: Split Out — Converts dataset into individual items for next steps.",
+        "height": 544,
+        "width": 1400
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -512,
+        960
+      ],
+      "typeVersion": 1,
+      "id": "df362210-cf66-4f20-b802-eebc6a52db7e",
+      "name": "Sticky Note"
+    },
+    {
+      "parameters": {
+        "content": "## Data Extraction & Normalization (FIXED v2)\n\n### Path 1: PDF Processing\n- Filter PDFs Only: Regex filter — catches .pdf?querystring URLs too\n- Download PDF: Fetches binary file (continueRegularOutput on error)\n- Check PDF Downloaded: NEW GATEKEEPER — drops items with no binary data (failed downloads)\n- Extract Text from PDF: n8n Extract from File node — reads actual PDF text\n- Normalize PDF Data: Correctly reads $json.text from extraction output\n\n### Path 2: Web Pages\n- Filter Non-PDFs Only: Regex filter\n- Fetch Web Page: NEW — fetches full page HTML via HTTP request\n- Merge Web Context: Combines fetched HTML with Apify metadata as fallback\n- Markdown: Converts real HTML to clean markdown\n- Normalize Web Data: Enriched JSON with source and title",
+        "height": 750,
+        "width": 1300,
+        "color": 4
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        976,
+        768
+      ],
+      "typeVersion": 1,
+      "id": "0ff52ec7-27f5-49db-b88e-0cc6e63d5ff2",
+      "name": "Sticky Note1"
+    },
+    {
+      "parameters": {
+        "content": "## AI Analysis & Reporting\n\n### Intelligence Layer\n* Analyze Data: LLM reviews extracted content per source.\n* Collect Findings: Aggregates all source analyses into one list.\n* Write Report: maxTokens raised to 8000 (was 2000 — reports were being cut off).\n\n### Storage Layer\n* Save to Google Docs: Creates new doc with report title.\n* Update a document: Inserts full report content into the doc.",
+        "height": 624,
+        "width": 1104,
+        "color": 3
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        2336,
+        736
+      ],
+      "typeVersion": 1,
+      "id": "495e3531-a86d-4470-aa25-fd0431ed5354",
+      "name": "Sticky Note2"
+    },
+    {
+      "parameters": {
+        "content": "# DEEP RESEARCH AI AUTOMATION — FIXED v2\n## Fixes: PDF gatekeeper added | PDF text extraction | Real web scraping | Deduplication | Regex PDF filter | maxTokens 8000 | 5 results per query",
+        "height": 80,
+        "width": 1500,
+        "color": 2
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        592,
+        592
+      ],
+      "typeVersion": 1,
+      "id": "20189867-7b61-4902-a473-6304fe8c0750",
+      "name": "Sticky Note3"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "On form submission": {
+      "main": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent": {
+      "main": [
+        [
+          {
+            "node": "Format Queries",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Queries": {
+      "main": [
+        [
+          {
+            "node": "Run an Actor and get dataset",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run an Actor and get dataset": {
+      "main": [
+        [
+          {
+            "node": "Split Out",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Out": {
+      "main": [
+        [
+          {
+            "node": "Deduplicate URLs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Deduplicate URLs": {
+      "main": [
+        [
+          {
+            "node": "Filter PDFs Only",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Filter Non-PDFs Only",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter PDFs Only": {
+      "main": [
+        [
+          {
+            "node": "Download PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download PDF": {
+      "main": [
+        [
+          {
+            "node": "Check PDF Downloaded",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check PDF Downloaded": {
+      "main": [
+        [
+          {
+            "node": "Extract Text from PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Text from PDF": {
+      "main": [
+        [
+          {
+            "node": "Normalize PDF Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize PDF Data": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Non-PDFs Only": {
+      "main": [
+        [
+          {
+            "node": "Fetch Web Page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Web Page": {
+      "main": [
+        [
+          {
+            "node": "Merge Web Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge Web Context": {
+      "main": [
+        [
+          {
+            "node": "Markdown",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Markdown": {
+      "main": [
+        [
+          {
+            "node": "Normalize Web Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Web Data": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Merge": {
+      "main": [
+        [
+          {
+            "node": "Analyze Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Analyze Data": {
+      "main": [
+        [
+          {
+            "node": "Collect Findings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Collect Findings": {
+      "main": [
+        [
+          {
+            "node": "Write Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write Report": {
+      "main": [
+        [
+          {
+            "node": "Save to Google Docs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save to Google Docs": {
+      "main": [
+        [
+          {
+            "node": "Update a document",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "7c0d31e9-2d41-41a6-9c6c-f52c3039067e",
+  "meta": {
+    "instanceId": "a2330d3d5d68f5f5e1fc9685c64397942ea63a6ef14264adc500cf142f9441f2"
+  },
+  "id": "aPnAZ7wU3xmUfZ7r",
+  "tags": []
+}

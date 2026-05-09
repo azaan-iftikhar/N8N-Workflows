@@ -1,0 +1,583 @@
+{
+  "name": "Twitter News Posts (Real Images)",
+  "nodes": [
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "n8n-nodes-base.xml",
+      "typeVersion": 1,
+      "position": [
+        1760,
+        1280
+      ],
+      "id": "ddf8f4cc-efc4-4a05-a07f-c253bb3b4aef",
+      "name": "XML to JSON"
+    },
+    {
+      "parameters": {
+        "resource": "media",
+        "mediaUrl": "={{ $('Parse RSS Data').item.json.image_url }}"
+      },
+      "type": "@blotato/n8n-nodes-blotato.blotato",
+      "typeVersion": 2,
+      "position": [
+        3008,
+        1280
+      ],
+      "id": "57701ae1-8e21-4822-8080-c56a5999fc0d",
+      "name": "Upload to Blotato",
+      "credentials": {
+        "blotatoApi": {
+          "id": "p9m7lq4k25x3pyLI",
+          "name": "Blotato account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "platform": "twitter",
+        "accountId": {
+          "__rl": true,
+          "value": "12226",
+          "mode": "list",
+          "cachedResultName": "nextgen_signals",
+          "cachedResultUrl": "https://backend.blotato.com/v2/accounts/12226"
+        },
+        "postContentText": "={{ $('Write Viral Prompt1').item.json.output }}",
+        "postContentMediaUrls": "={{ $json.url }}",
+        "options": {}
+      },
+      "type": "@blotato/n8n-nodes-blotato.blotato",
+      "typeVersion": 2,
+      "position": [
+        3232,
+        1088
+      ],
+      "id": "77958c69-a559-4f44-ad9f-8110a9f4070b",
+      "name": "Post to Twitter",
+      "credentials": {
+        "blotatoApi": {
+          "id": "p9m7lq4k25x3pyLI",
+          "name": "Blotato account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// 1. Get the raw input from the XML node\nconst xmlInput = $('XML to JSON').all();\nlet rssItems = [];\n\n// 2. UNPACK THE RSS FEED\nfor (const inputEntry of xmlInput) {\n  const feedData = inputEntry.json;\n\n  if (feedData.rss && feedData.rss.channel && feedData.rss.channel.item) {\n    let items = feedData.rss.channel.item;\n    if (!Array.isArray(items)) items = [items];\n    rssItems = rssItems.concat(items);\n  } else if (feedData.feed && feedData.feed.entry) {\n    let entries = feedData.feed.entry;\n    if (!Array.isArray(entries)) entries = [entries];\n    rssItems = rssItems.concat(entries);\n  } else if (!feedData.rss && !feedData.feed) {\n    rssItems.push(inputEntry);\n  }\n}\n\n// 3. Get Google Sheet Data (Memory)\nconst sheetInput = $('Get Posted Articles').all();\nconst postedIds = sheetInput.map(item => {\n  return item.json.article_id ? item.json.article_id.toString().trim() : \"\";\n});\n\n// --- SCORING CONFIGURATION ---\nconst cryptoWords = [\n  \"Bitcoin\", \"BTC\", \"ETH\", \"Solana\", \"XRP\", \"Bull\", \"Bear\", \"Surge\", \"Crash\",\n  \"ATH\", \"ETF\", \"SEC\", \"Regulation\", \"Binance\", \"DeFi\", \"NFT\", \"Web3\",\n  \"DAO\", \"Memecoin\", \"Altcoin\", \"Airdrop\"\n];\nconst techWords = [\n  \"NASA\", \"Space\", \"Robot\", \"Quantum\", \"Engine\", \"Battery\", \"Fusion\",\n  \"Mars\", \"Rocket\", \"Military\", \"Drone\", \"Laser\", \"Physics\", \"Discovery\"\n];\nconst aiShockWords = [\n  \"AI\", \"AGI\", \"Singularity\", \"Sentient\", \"Conscious\", \"Humanity\", \"Extinction\",\n  \"Jobless\", \"Replace\", \"Displace\", \"Terrifying\", \"Warning\", \"God-like\",\n  \"Immortality\", \"Brain\", \"Neural\", \"OpenAI\", \"DeepMind\", \"Q*\", \"Gemini\"\n];\nconst powerWords = [\n  \"Secret\", \"Revealed\", \"Alert\", \"Guide\", \"Why\", \"How\", \"Finally\",\n  \"Shocking\", \"Massive\", \"Historic\", \"Breakthrough\", \"Urgent\"\n];\n\n// --- HELPER: Validate image URL ---\nfunction isValidImageUrl(url) {\n  if (!url || typeof url !== 'string') return false;\n  const lower = url.toLowerCase().trim();\n\n  // Must start with http\n  if (!lower.startsWith('http')) return false;\n\n  // Reject known non-image / video / embed patterns\n  const invalidPatterns = [\n    'youtube.com', 'youtu.be', 'vimeo.com', '/embed/',\n    'dailymotion.com', 'twitch.tv', 'rumble.com',\n    '.mp4', '.mp3', '.webm', '.ogg', '.avi', '.mov',\n    'javascript:', 'data:text'\n  ];\n  if (invalidPatterns.some(p => lower.includes(p))) return false;\n\n  // Accept known image file extensions\n  if (/\\.(jpg|jpeg|png|gif|webp|svg|bmp|tiff)(\\?.*)?$/i.test(url)) return true;\n\n  // Accept common CDN / image-hosting URL patterns\n  const validPatterns = [\n    'wp-content/uploads', 'wp-content/images',\n    '/cdn/', 'cdn.', 'images.', 'img.', 'media.',\n    'static.', 'assets.', 'photos.',\n    'imagekit', 'cloudinary', 'imgix',\n    'twimg.com', 'fbcdn.net', 'amazonaws.com',\n    'googleusercontent.com', 'redd.it', 'imgur.com'\n  ];\n  if (validPatterns.some(p => lower.includes(p))) return true;\n\n  return false;\n}\n\n// --- HELPER: Extract image from a single RSS item ---\nfunction extractImage(data) {\n  let imageUrl = \"\";\n\n  // 1. media:content\n  if (data['media:content']) {\n    if (Array.isArray(data['media:content'])) {\n      const imgObj = data['media:content'].find(\n        m => m.medium === 'image' || (m.type && m.type.includes('image'))\n      );\n      if (imgObj && imgObj.url) imageUrl = imgObj.url;\n      else if (data['media:content'][0] && data['media:content'][0].url)\n        imageUrl = data['media:content'][0].url;\n    } else if (data['media:content'].url) {\n      imageUrl = data['media:content'].url;\n    } else if (data['media:content'].$ && data['media:content'].$.url) {\n      imageUrl = data['media:content'].$.url;\n    }\n  }\n\n  // 2. enclosure\n  if (!imageUrl && data.enclosure) {\n    if (Array.isArray(data.enclosure)) {\n      imageUrl = data.enclosure[0].url || (data.enclosure[0].$ ? data.enclosure[0].$.url : \"\");\n    } else {\n      imageUrl = data.enclosure.url || (data.enclosure.$ ? data.enclosure.$.url : \"\");\n    }\n  }\n\n  // 3. media:thumbnail\n  if (!imageUrl && data['media:thumbnail']) {\n    if (data['media:thumbnail'].url) imageUrl = data['media:thumbnail'].url;\n    else if (data['media:thumbnail'].$ && data['media:thumbnail'].$.url)\n      imageUrl = data['media:thumbnail'].$.url;\n  }\n\n  // 4. Scan <img> tags inside HTML content — skip iframes/embeds\n  if (!imageUrl) {\n    let rawContent = \"\";\n    if (data['content:encoded']) {\n      rawContent = (typeof data['content:encoded'] === 'object')\n        ? data['content:encoded']._ : data['content:encoded'];\n    } else if (data.description) {\n      rawContent = (typeof data.description === 'object')\n        ? data.description._ : data.description;\n    }\n    if (rawContent) {\n      const imgMatches = [...rawContent.matchAll(/<img[^>]+src=[\"']([^\"']+)[\"']/gi)];\n      for (const match of imgMatches) {\n        if (isValidImageUrl(match[1])) {\n          imageUrl = match[1];\n          break;\n        }\n      }\n    }\n  }\n\n  return isValidImageUrl(imageUrl) ? imageUrl : \"\";\n}\n\n// 4. Score all unposted candidates\nlet candidates = [];\n\nfor (const item of rssItems) {\n  const data = item.json || item;\n\n  let uniqueId = \"\";\n  if (data.guid) uniqueId = (typeof data.guid === 'object') ? data.guid._ : data.guid;\n  else if (data.link) uniqueId = (typeof data.link === 'object') ? data.link.href || data.link : data.link;\n  else uniqueId = (typeof data.title === 'object') ? data.title._ : data.title;\n  uniqueId = uniqueId ? uniqueId.toString().trim() : \"\";\n\n  if (!uniqueId || postedIds.includes(uniqueId)) continue;\n\n  let score = 0;\n  let titleRaw = (typeof data.title === 'object') ? data.title._ : data.title;\n  let titleStr = titleRaw ? titleRaw.toString() : \"\";\n  let titleLower = titleStr.toLowerCase();\n\n  [...cryptoWords, ...techWords, ...powerWords].forEach(w => {\n    if (titleLower.includes(w.toLowerCase())) score += 2;\n  });\n  aiShockWords.forEach(w => {\n    if (titleLower.includes(w.toLowerCase())) score += 4;\n  });\n  if (titleStr.includes(\"$\") || titleLower.includes(\"price\") ||\n      titleLower.includes(\"market\") || titleLower.includes(\"million\")) score += 3;\n  if (titleStr.includes(\"?\") || titleStr.includes(\"!\")) score += 2;\n\n  candidates.push({ item, id: uniqueId, title: titleStr, score });\n}\n\nif (candidates.length === 0) {\n  // Nothing new at all — stop quietly\n  return [];\n}\n\n// 5. Sort by score DESC, then find the BEST candidate that has a valid image\ncandidates.sort((a, b) => b.score - a.score);\n\nlet chosenCandidate = null;\nlet imageUrl = \"\";\n\nfor (const candidate of candidates) {\n  const data = candidate.item.json || candidate.item;\n  const found = extractImage(data);\n  if (found) {\n    chosenCandidate = candidate;\n    imageUrl = found;\n    break; // ✅ Got one with a real image — stop searching\n  }\n}\n\n// 6. NO candidate had a valid image — stop the workflow entirely this cycle\nif (!chosenCandidate) {\n  return []; // Workflow stops here. Nothing gets posted. No crash.\n}\n\n// 7. Build output for chosen article\nconst data = chosenCandidate.item.json || chosenCandidate.item;\nconst title = chosenCandidate.title;\n\nlet rawContent = \"\";\nif (data['content:encoded']) {\n  rawContent = (typeof data['content:encoded'] === 'object')\n    ? data['content:encoded']._ : data['content:encoded'];\n} else if (data.description) {\n  rawContent = (typeof data.description === 'object')\n    ? data.description._ : data.description;\n}\n\nlet cleanContent = rawContent\n  ? rawContent\n      .replace(/<[^>]*>?/gm, '')\n      .replace(/&#8217;/g, \"'\")\n      .replace(/&nbsp;/g, ' ')\n      .replace(/\\s+/g, ' ')\n      .trim()\n  : \"\";\n\nconst summary = `Title: ${title}\\nContext: ${cleanContent ? cleanContent.substring(0, 2000) : \"No content available.\"}`;\n\nlet articleLink = \"\";\nif (data.link) {\n  articleLink = (typeof data.link === 'object')\n    ? (data.link.href || data.link.$ || data.link) : data.link;\n}\n\nreturn [{\n  json: {\n    summary,\n    article_id: chosenCandidate.id,\n    title,\n    engagement_score: chosenCandidate.score,\n    posted_date: new Date().toISOString(),\n    image_url: imageUrl,\n    article_link: articleLink\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2208,
+        1280
+      ],
+      "id": "6e929058-5739-479a-93cf-48697799b827",
+      "name": "Parse RSS Data",
+      "alwaysOutputData": false
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 2
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        1088,
+        1280
+      ],
+      "id": "bb8fb771-ac74-4aa5-b9ac-aa4b28ed3a1d",
+      "name": "Schedule Trigger",
+      "notesInFlow": false,
+      "retryOnFail": true,
+      "alwaysOutputData": true,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $('Parse RSS Data').item.json.summary }}",
+        "options": {
+          "systemMessage": "=You are a viral crypto & tech news writer for Twitter.\n\nINPUT: A news summary.\nTASK: Write one tweet that reads like breaking news — factual, sharp, and specific.\n\nSTRUCTURE (follow exactly):\nSentence 1: Lead with the WHO + WHAT + NUMBER/FACT. (e.g. \"Nike drops $50M into crypto startup X...\")\nSentence 2: Add the WHY IT MATTERS or WHAT HAPPENS NEXT. (e.g. \"...signaling brands are finally serious about onchain loyalty.\")\nHashtags: 3 tags, specific to the story. No generic tags like #News #Crypto #Tech.\n\nRULES:\n3. Always include at least one specific number, name, or stat from the article.\n4. Total tweet length MUST be under 270 characters including hashtags.\n5. No emojis. No exclamation marks. No fluff.\n\nGOOD EXAMPLE:\n\"Trump's words can shake up Bitcoin prices like no other! Is it smart market strategy or just wild volatility? #CryptoPolitics #BitcoinBuzz #TrumpTalks\"\n\n"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [
+        2432,
+        1280
+      ],
+      "id": "156286c6-c940-47a4-9ed6-9ec882215cf9",
+      "name": "Write Viral Prompt1"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "gpt-5.1-chat-latest",
+          "mode": "list",
+          "cachedResultName": "gpt-5.1-chat-latest"
+        },
+        "builtInTools": {},
+        "options": {
+          "reasoningEffort": "medium"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        2512,
+        1504
+      ],
+      "id": "2735f965-ec42-41a3-a327-711fcc3ebd28",
+      "name": "OpenAI Chat Model1",
+      "credentials": {
+        "openAiApi": {
+          "id": "Xvli3J53AUb8Zzs2",
+          "name": "OpenAi account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "1aUf-X8h2XLy79-eY-zyAJJjGVjIRu6IN6asf6W_KSAM",
+          "mode": "list",
+          "cachedResultName": "Twitter News Tracker",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1aUf-X8h2XLy79-eY-zyAJJjGVjIRu6IN6asf6W_KSAM/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Posted_Stories",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1aUf-X8h2XLy79-eY-zyAJJjGVjIRu6IN6asf6W_KSAM/edit#gid=0"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1984,
+        1280
+      ],
+      "id": "e3753ee2-45cf-4049-8539-62ab688b5c96",
+      "name": "Get Posted Articles",
+      "alwaysOutputData": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "4EVf2cRENnUwCsby",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1aUf-X8h2XLy79-eY-zyAJJjGVjIRu6IN6asf6W_KSAM",
+          "mode": "list",
+          "cachedResultName": "Twitter News Tracker",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1aUf-X8h2XLy79-eY-zyAJJjGVjIRu6IN6asf6W_KSAM/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Posted_Stories",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1aUf-X8h2XLy79-eY-zyAJJjGVjIRu6IN6asf6W_KSAM/edit#gid=0"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "article_id": "={{ $('Parse RSS Data').item.json.article_id }}",
+            "title": "={{ $('Parse RSS Data').item.json.title }}",
+            "posted_date": "={{ $now }}",
+            "tweet_url": "={{ $json.url }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "article_id",
+              "displayName": "article_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "title",
+              "displayName": "title",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "posted_date",
+              "displayName": "posted_date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "tweet_url",
+              "displayName": "tweet_url",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "postSubmissionId",
+              "displayName": "postSubmissionId",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        3456,
+        1280
+      ],
+      "id": "2523229a-6175-4a1f-b1d0-f61b0b114671",
+      "name": "Save to Sheet",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "4EVf2cRENnUwCsby",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "https://interestingengineering.com/feed",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        1312,
+        1280
+      ],
+      "id": "e47053b6-682c-4546-9f18-771aa9ca75f7",
+      "name": "Fetch Viral News1"
+    },
+    {
+      "parameters": {
+        "accountId": {
+          "__rl": true,
+          "value": "30006",
+          "mode": "list",
+          "cachedResultName": "minimercado.pk",
+          "cachedResultUrl": "https://backend.blotato.com/v2/accounts/30006"
+        },
+        "postContentText": "={{ $('Write Viral Prompt1').item.json.output }}",
+        "postContentMediaUrls": "={{ $json.url }}",
+        "options": {}
+      },
+      "type": "@blotato/n8n-nodes-blotato.blotato",
+      "typeVersion": 2,
+      "position": [
+        3232,
+        1280
+      ],
+      "id": "4fa6370d-5515-40f0-89e6-caf94fd25f38",
+      "name": "Post to Instagram",
+      "credentials": {
+        "blotatoApi": {
+          "id": "p9m7lq4k25x3pyLI",
+          "name": "Blotato account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "platform": "threads",
+        "accountId": {
+          "__rl": true,
+          "value": "4601",
+          "mode": "list",
+          "cachedResultName": "nextgen_signal",
+          "cachedResultUrl": "https://backend.blotato.com/v2/accounts/4601"
+        },
+        "postContentText": "={{ $('Write Viral Prompt1').item.json.output }}",
+        "postContentMediaUrls": "={{ $json.url }}",
+        "options": {}
+      },
+      "type": "@blotato/n8n-nodes-blotato.blotato",
+      "typeVersion": 2,
+      "position": [
+        3232,
+        1472
+      ],
+      "id": "cc9b2f38-2e10-4a7f-b9d3-08222253250b",
+      "name": "Post to Threads",
+      "credentials": {
+        "blotatoApi": {
+          "id": "p9m7lq4k25x3pyLI",
+          "name": "Blotato account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "amount": 10
+      },
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        2784,
+        1280
+      ],
+      "id": "84a64962-a53d-412f-96f5-991fb999f58e",
+      "name": "Wait",
+      "webhookId": "cbfc57cf-04a5-4d86-9883-9a2ca52c4c8f"
+    },
+    {
+      "parameters": {
+        "numberInputs": 3
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        1536,
+        1264
+      ],
+      "id": "66be997c-42f2-4ccb-8d56-28327098edce",
+      "name": "Merge"
+    },
+    {
+      "parameters": {
+        "url": "https://singularityhub.com/feed/",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        1312,
+        1088
+      ],
+      "id": "dbb85a61-52f1-4fe4-a2af-a99c9c1dcf1e",
+      "name": "Fetch Viral News"
+    },
+    {
+      "parameters": {
+        "url": "https://cryptoslate.com/feed/",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        1312,
+        1472
+      ],
+      "id": "5ef51e3a-4b8f-460c-8344-1affeafbf559",
+      "name": "coin dest"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "XML to JSON": {
+      "main": [
+        [
+          {
+            "node": "Get Posted Articles",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upload to Blotato": {
+      "main": [
+        [
+          {
+            "node": "Post to Twitter",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Post to Instagram",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Post to Threads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse RSS Data": {
+      "main": [
+        [
+          {
+            "node": "Write Viral Prompt1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Fetch Viral News1",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Fetch Viral News",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "coin dest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write Viral Prompt1": {
+      "main": [
+        [
+          {
+            "node": "Wait",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model1": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Write Viral Prompt1",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Posted Articles": {
+      "main": [
+        [
+          {
+            "node": "Parse RSS Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Viral News1": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Post to Instagram": {
+      "main": [
+        [
+          {
+            "node": "Save to Sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait": {
+      "main": [
+        [
+          {
+            "node": "Upload to Blotato",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge": {
+      "main": [
+        [
+          {
+            "node": "XML to JSON",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Viral News": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "coin dest": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "5e20adab-6f9a-40f2-9ec4-24c3c8acaa73",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "1677a6e9d66dcedb8bbe6e68840bdf152d12b447e31ad6987bd5c6ae643700c2"
+  },
+  "id": "wohZwwQZaFGegQQh",
+  "tags": []
+}
